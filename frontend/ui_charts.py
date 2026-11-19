@@ -11,7 +11,10 @@ TEXT_COLOR = "white"
 
 
 def render_montecarlo_chart(mc_result: dict, ticker: str = ""):
-    paths = mc_result["paths_sample"]  # shape (100, 252)
+    paths = mc_result.get("paths_sample")  # shape (100, 252)
+    if paths is None:
+        st.caption("Monte Carlo simulation unavailable -- insufficient price history for this ticker.")
+        return
     days = list(range(252))
     current = mc_result["current_price"]
     currency, symbol = get_currency(ticker)

@@ -22,7 +22,7 @@ from plotly.subplots import make_subplots
 
 from backend.prism_score import WEIGHTS
 from frontend.ui_theme import inject_sidebar_nav_style
-from utils.prism_score import LAYER_LABELS, run_backtest
+from utils.prism_score import LAYER_LABELS, run_backtest, run_portfolio_comparison
 
 # S7 Portfolio Fit depends on the user's *current* holdings -- it has no
 # historical meaning, so backend.prism_score always returns it as None for
@@ -73,6 +73,11 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+st.caption(
+    "A hypothetical, historical simulation for research purposes only -- it is "
+    "not a live trading signal, not investment advice, and past performance "
+    "(simulated or real) does not guarantee future results."
+)
 
 st.sidebar.markdown("## Backtest Settings")
 
@@ -115,9 +120,13 @@ auto_run = bool(query_ticker) and st.session_state.get("bt_autorun_ticker") != q
 if auto_run:
     st.session_state["bt_autorun_ticker"] = query_ticker
 
+# Computed unconditionally (not just inside the run branch below) since the
+# Robustness Check button, on its own rerun, needs `rebalance` too without
+# re-running the main backtest.
+period_years = PERIOD_OPTIONS[period_label]
+rebalance = REBALANCE_OPTIONS[rebalance_label]
+
 if run_btn or auto_run:
-    period_years = PERIOD_OPTIONS[period_label]
-    rebalance = REBALANCE_OPTIONS[rebalance_label]
     try:
         with st.spinner("Computing PRISM scores..."):
             result = run_backtest(
@@ -342,3 +351,107 @@ else:
     st.download_button(
         "Download Results CSV", csv, f"PRISM_{result['ticker']}_backtest.csv", "text/csv",
     )
+
+    st.divider()
+    st.markdown("#### Robustness Check: Multiple Lookback Periods")
+    st.caption(
+        "Re-runs this exact ticker / benchmark / rebalance / threshold configuration across "
+        "every available lookback period, so a result from one lucky window isn't mistaken "
+        "for a validated edge."
+    )
+    if st.button("Test Across All Periods", key="mp_run"):
+        mp_rows = []
+        with st.spinner("Running backtest across every lookback period..."):
+            for mp_label, mp_years in PERIOD_OPTIONS.items():
+                try:
+                    mp_result = run_backtest(
+                        result["ticker"], result["benchmark"], mp_years, rebalance,
+                        buy_threshold, sell_threshold, risk_free_when_out,
+                    )
+                    s, b = mp_result["stats"]["strategy"], mp_result["stats"]["benchmark"]
+                    mp_rows.append((
+                        mp_label, f"{s['cagr']:.1f}%", f"{b['cagr']:.1f}%",
+                        f"{s['cagr'] - b['cagr']:+.1f}pp", f"{s['sharpe']:.2f}", s["n_trades"],
+                    ))
+                except Exception as exc:
+                    mp_rows.append((mp_label, "error", "-", "-", "-", str(exc)[:50]))
+        mp_df = pd.DataFrame(
+            mp_rows, columns=["Period", "PRISM CAGR", "Benchmark CAGR", "Alpha", "Sharpe", "Trades"],
+        )
+        st.dataframe(mp_df, hide_index=True, width="stretch")
+
+st.divider()
+st.markdown("## Portfolio Comparison -- High Score vs Low Score")
+st.caption(
+    "Ranks a list of tickers by their historical PRISM Score each year and forms two "
+    "equal-weighted, annually-rebalanced portfolios: the top half (High Score) and bottom "
+    "half (Low Score). Tests whether the score itself has predictive power, independent of "
+    "any BUY/SELL timing rule. Simplified methodology -- no transaction costs or survivorship-"
+    "bias correction -- for research purposes only, not investment advice."
+)
+
+pc_col1, pc_col2, pc_col3 = st.columns([3, 1, 1])
+with pc_col1:
+    pc_tickers_input = st.text_input(
+        "Tickers (comma-separated, at least 4)",
+        value="AAPL, MSFT, GOOGL, AMZN, NVDA, META, TSLA, NFLX",
+        key="pc_tickers",
+    )
+with pc_col2:
+    pc_period_label = st.selectbox("Lookback Period", list(PERIOD_OPTIONS.keys()), index=0, key="pc_period")
+with pc_col3:
+    pc_benchmark = st.selectbox("Benchmark", ["SPY", "QQQ", "DIA"], index=0, key="pc_benchmark")
+
+pc_run = st.button("Run Portfolio Comparison", key="pc_run")
+
+if pc_run:
+    pc_tickers = [t.strip() for t in pc_tickers_input.split(",") if t.strip()]
+    try:
+        with st.spinner(f"Scoring {len(pc_tickers)} tickers across every year -- this can take a while for long periods..."):
+            pc_result = run_portfolio_comparison(pc_tickers, PERIOD_OPTIONS[pc_period_label], pc_benchmark)
+        st.session_state["pc_result"] = pc_result
+        st.session_state["pc_error"] = None
+    except ValueError as exc:
+        st.session_state["pc_result"] = None
+        st.session_state["pc_error"] = str(exc)
+    except Exception as exc:
+        st.session_state["pc_result"] = None
+        st.session_state["pc_error"] = f"Portfolio comparison failed: {exc}"
+
+pc_error = st.session_state.get("pc_error")
+pc_result = st.session_state.get("pc_result")
+
+if pc_error:
+    st.error(pc_error)
+elif pc_result is not None:
+    hc, lc, bc = pc_result["high_curve"], pc_result["low_curve"], pc_result["benchmark_curve"]
+    hs, ls, bs = pc_result["stats"]["high"], pc_result["stats"]["low"], pc_result["stats"]["benchmark"]
+
+    fig4 = go.Figure()
+    fig4.add_trace(go.Scatter(x=hc.index, y=hc.values, name="High PRISM Score",
+                               line=dict(color=GREEN, width=2.5)))
+    fig4.add_trace(go.Scatter(x=lc.index, y=lc.values, name="Low PRISM Score",
+                               line=dict(color=RED, width=2.5)))
+    fig4.add_trace(go.Scatter(x=bc.index, y=bc.values, name=f"{pc_result['benchmark']} (Buy & Hold)",
+                               line=dict(color=BLUE, width=2, dash="dash")))
+    fig4.update_layout(paper_bgcolor=BG, plot_bgcolor=BG, font_color="white", height=460,
+                        legend=dict(orientation="h", y=1.08), margin=dict(t=40, b=10))
+    fig4.update_xaxes(gridcolor=BORDER)
+    fig4.update_yaxes(gridcolor=BORDER, title="Growth of $100")
+    st.plotly_chart(fig4, width="stretch")
+
+    pc_summary = pd.DataFrame([
+        ("Total Return", f"{hs['total_return']:.1f}%", f"{ls['total_return']:.1f}%", f"{bs['total_return']:.1f}%"),
+        ("CAGR", f"{hs['cagr']:.1f}%", f"{ls['cagr']:.1f}%", f"{bs['cagr']:.1f}%"),
+        ("Sharpe Ratio", f"{hs['sharpe']:.2f}", f"{ls['sharpe']:.2f}", f"{bs['sharpe']:.2f}"),
+        ("Max Drawdown", f"{hs['max_drawdown']:.1f}%", f"{ls['max_drawdown']:.1f}%", f"{bs['max_drawdown']:.1f}%"),
+    ], columns=["Metric", "High Score Portfolio", "Low Score Portfolio", f"{pc_result['benchmark']} Benchmark"])
+    st.dataframe(pc_summary, hide_index=True, width="stretch")
+
+    latest_year = max(pc_result["group_membership"])
+    latest_groups = pc_result["group_membership"][latest_year]
+    gcol1, gcol2 = st.columns(2)
+    with gcol1:
+        st.markdown(f"**High Score group ({latest_year}):** {', '.join(latest_groups['high']) or 'n/a'}")
+    with gcol2:
+        st.markdown(f"**Low Score group ({latest_year}):** {', '.join(latest_groups['low']) or 'n/a'}")

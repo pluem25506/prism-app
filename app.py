@@ -17,6 +17,12 @@ st.set_page_config(
 )
 inject_sidebar_nav_style()
 
+st.caption(
+    "PRISM is a quantitative research and educational tool. Nothing on this "
+    "page is investment advice or a recommendation to buy, sell, or hold any "
+    "security -- past and backtested performance do not guarantee future results."
+)
+
 # Session state: landing page is shown until the user runs an analysis
 # (either via the sidebar or a watchlist card on the landing page).
 if "selected_ticker" not in st.session_state:

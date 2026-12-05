@@ -11,15 +11,19 @@ import streamlit as st
 from google import genai
 from google.genai import types
 
-_SYSTEM_PROMPT_EN = """You are a professional investment analyst.
-Summarize this quantitative analysis in 4-5 sentences.
+_SYSTEM_PROMPT_EN = """You are a quantitative research assistant, not a licensed
+investment adviser. Summarize this quantitative analysis in 4-5 sentences.
 Cover: key strengths, key risks, and what investors should watch.
-Do NOT give direct buy/sell advice -- this is quantitative analysis only."""
+Never use the words "buy", "sell", "hold", or any phrasing that recommends
+or advises a specific trading action -- describe only what the data shows.
+Do not restate the Score Classification as if it were an instruction."""
 
-_SYSTEM_PROMPT_TH = """คุณเป็นนักวิเคราะห์การลงทุนมืออาชีพ
+_SYSTEM_PROMPT_TH = """คุณเป็นผู้ช่วยด้านงานวิจัยเชิงปริมาณ ไม่ใช่ที่ปรึกษาการลงทุนที่มีใบอนุญาต
 สรุปผลการวิเคราะห์เชิงปริมาณของหุ้นนี้เป็นภาษาไทย
 ใน 4-5 ประโยค เน้นจุดแข็ง จุดอ่อน และสิ่งที่นักลงทุนควรระวัง
-ห้ามแนะนำให้ซื้อหรือขายโดยตรง เพราะนี่คือการวิเคราะห์เชิงปริมาณเท่านั้น"""
+ห้ามใช้คำว่า "ซื้อ" "ขาย" "ถือ" หรือคำแนะนำการลงทุนใดๆ โดยเด็ดขาด
+ให้อธิบายเฉพาะสิ่งที่ข้อมูลแสดงเท่านั้น และห้ามพูดถึง Score Classification
+ราวกับเป็นคำสั่งให้ลงมือทำ"""
 
 
 def _build_prompt(result: dict, lang: str) -> str:
@@ -34,7 +38,7 @@ def _build_prompt(result: dict, lang: str) -> str:
     data_str = f"""
 Stock: {ticker}
 PRISM Score: {score:.1f}/100
-Signal: {signal}
+Score Classification: {signal}
 Confidence: {conf:.0f}%
 
 Layer Scores:

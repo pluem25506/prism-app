@@ -282,29 +282,118 @@ def run_backtest(
     }
 
 
-def compute_stats(equity: pd.Series, benchmark: pd.Series, trade_log: list) -> dict:
-    def series_stats(curve: pd.Series):
-        total_return = (curve.iloc[-1] / curve.iloc[0] - 1) * 100
-        n_years = max((curve.index[-1] - curve.index[0]).days / 365.25, 1 / 365.25)
-        cagr = ((curve.iloc[-1] / curve.iloc[0]) ** (1 / n_years) - 1) * 100
-        daily_ret = curve.pct_change().dropna()
-        sharpe = (daily_ret.mean() / daily_ret.std() * (252 ** 0.5)) if daily_ret.std() else 0.0
-        rolling_max = curve.expanding().max()
-        drawdown = (curve - rolling_max) / rolling_max
-        max_dd = drawdown.min() * 100
-        return total_return, cagr, sharpe, max_dd
+def _series_stats(curve: pd.Series) -> dict:
+    total_return = (curve.iloc[-1] / curve.iloc[0] - 1) * 100
+    n_years = max((curve.index[-1] - curve.index[0]).days / 365.25, 1 / 365.25)
+    cagr = ((curve.iloc[-1] / curve.iloc[0]) ** (1 / n_years) - 1) * 100
+    daily_ret = curve.pct_change().dropna()
+    sharpe = (daily_ret.mean() / daily_ret.std() * (252 ** 0.5)) if daily_ret.std() else 0.0
+    rolling_max = curve.expanding().max()
+    drawdown = (curve - rolling_max) / rolling_max
+    max_dd = drawdown.min() * 100
+    return {"total_return": total_return, "cagr": cagr, "sharpe": sharpe, "max_drawdown": max_dd}
 
-    strat_total, strat_cagr, strat_sharpe, strat_dd = series_stats(equity)
-    bench_total, bench_cagr, bench_sharpe, bench_dd = series_stats(benchmark)
+
+def compute_stats(equity: pd.Series, benchmark: pd.Series, trade_log: list) -> dict:
+    strat = _series_stats(equity)
+    bench = _series_stats(benchmark)
 
     sells = [t for t in trade_log if t["action"] == "SELL"]
     wins = sum(1 for t in sells if t.get("pnl_pct", 0) > 0)
     win_rate = (wins / len(sells) * 100) if sells else None
 
+    strat["win_rate"] = win_rate
+    strat["n_trades"] = len(sells)
+    bench["win_rate"] = None
+    bench["n_trades"] = 1
+
+    return {"strategy": strat, "benchmark": bench, "alpha": strat["cagr"] - bench["cagr"]}
+
+
+# ---------------------------------------------------------------------------
+# Portfolio comparison: does the PRISM score itself have predictive power,
+# independent of any BUY/SELL timing rule? Ranks a ticker universe by its
+# *historical* PRISM Score each year and forms two equal-weighted,
+# annually-rebalanced portfolios -- the top half (High Score) and bottom
+# half (Low Score) -- then compares their growth against a benchmark.
+# ---------------------------------------------------------------------------
+
+def run_portfolio_comparison(tickers: list[str], period_years, benchmark: str = "SPY") -> dict:
+    tickers = [t.upper().strip() for t in tickers if t.strip()]
+    if len(set(tickers)) < 4:
+        raise ValueError("Enter at least 4 distinct tickers to form two meaningful groups (High vs Low Score).")
+
+    raw_prices = {t: fetch_stock_data(t, period_years) for t in tickers}
+    benchmark_prices = fetch_stock_data(benchmark, period_years)
+
+    starts = [df.index[0] for df in raw_prices.values()] + [benchmark_prices.index[0]]
+    ends = [df.index[-1] for df in raw_prices.values()] + [benchmark_prices.index[-1]]
+    common_start, common_end = max(starts), min(ends)
+    if common_start >= common_end:
+        raise ValueError("The chosen tickers and benchmark have no overlapping price history.")
+
+    idx = benchmark_prices[(benchmark_prices.index >= common_start) & (benchmark_prices.index <= common_end)].index
+    # Align every ticker's close price onto one shared daily index, once,
+    # instead of re-scanning each ticker's own history on every day below.
+    closes = pd.DataFrame({t: df["Close"].reindex(idx, method="ffill") for t, df in raw_prices.items()})
+    closes = closes.ffill().bfill()
+
+    start_year, end_year = int(idx[0].year), int(idx[-1].year)
+
+    yearly_scores = {}
+    for year in range(start_year, end_year + 1):
+        row = {}
+        for t in tickers:
+            try:
+                result = _cached_score_for_year(t, year)
+                row[t] = result["prism_score"] if result.get("available_layers", 0) >= 4 else None
+            except Exception:
+                row[t] = None
+        yearly_scores[year] = row
+
+    group_membership = {}
+    for year, scores in yearly_scores.items():
+        valid = {t: s for t, s in scores.items() if s is not None}
+        if len(valid) < 4:
+            group_membership[year] = {"high": [], "low": []}
+            continue
+        ranked = sorted(valid.items(), key=lambda kv: kv[1], reverse=True)
+        half = len(ranked) // 2
+        group_membership[year] = {
+            "high": [t for t, _ in ranked[:half]],
+            "low": [t for t, _ in ranked[-half:]],
+        }
+
+    def group_curve(group_key: str) -> pd.Series:
+        equity = pd.Series(100.0, index=idx)
+        years = idx.year
+        current_year, shares, value = None, {}, 100.0
+        for i in range(len(idx)):
+            year = years[i]
+            if year != current_year:
+                current_year = year
+                members = group_membership.get(year, {}).get(group_key, [])
+                if members:
+                    per_name = value / len(members)
+                    shares = {t: per_name / closes[t].iloc[i] for t in members if closes[t].iloc[i] > 0}
+                else:
+                    shares = {}
+            if shares:
+                value = sum(sh * closes[t].iloc[i] for t, sh in shares.items())
+            equity.iloc[i] = value
+        return equity
+
+    high_curve = group_curve("high")
+    low_curve = group_curve("low")
+    bench_curve = benchmark_prices["Close"].reindex(idx, method="ffill")
+    bench_curve = (bench_curve / bench_curve.iloc[0]) * 100
+
     return {
-        "strategy": {"total_return": strat_total, "cagr": strat_cagr, "sharpe": strat_sharpe,
-                     "max_drawdown": strat_dd, "win_rate": win_rate, "n_trades": len(sells)},
-        "benchmark": {"total_return": bench_total, "cagr": bench_cagr, "sharpe": bench_sharpe,
-                      "max_drawdown": bench_dd, "win_rate": None, "n_trades": 1},
-        "alpha": strat_cagr - bench_cagr,
+        "high_curve": high_curve, "low_curve": low_curve, "benchmark_curve": bench_curve,
+        "stats": {
+            "high": _series_stats(high_curve),
+            "low": _series_stats(low_curve),
+            "benchmark": _series_stats(bench_curve),
+        },
+        "group_membership": group_membership, "tickers": tickers, "benchmark": benchmark,
     }

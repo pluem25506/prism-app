@@ -34,21 +34,25 @@ def _score_color(score: float) -> str:
 
 
 def render_score_gauge(score: float, signal: str):
-    """Render a filled-donut-segment speedometer gauge for PRISM Score 0-100."""
-    if signal == "BUY":
+    """Render a filled-donut-segment speedometer gauge for PRISM Score 0-100.
+
+    Labels are a classification of the score (STRONG/NEUTRAL/WEAK/MIXED),
+    not a buy/sell recommendation -- PRISM is a quantitative research tool,
+    not a licensed investment adviser."""
+    if signal == "STRONG":
         color = "#00C896"
-        label = "BUY"
-    elif signal == "HOLD":
+        label = "STRONG"
+    elif signal == "NEUTRAL":
         color = "#D4A017"
-        label = "HOLD"
-    elif signal == "MIXED SIGNAL":
-        # Not a SELL -- valuation models disagree, so give it its own neutral
-        # color rather than falsely painting it red.
+        label = "NEUTRAL"
+    elif signal == "MIXED":
+        # Valuation models disagree, so give it its own neutral color
+        # rather than falsely painting it red.
         color = "#8899AA"
-        label = "MIXED SIGNAL"
+        label = "MIXED"
     else:
         color = "#FF4757"
-        label = "SELL"
+        label = "WEAK"
 
     CX, CY = 170, 170
     R_OUTER, R_INNER = 130, 95
@@ -102,9 +106,9 @@ def render_score_gauge(score: float, signal: str):
     # Labels centered in each segment (outside arc)
     label_r = R_OUTER + 20
     label_items = [
-        (22, "SELL", "#FF4757"),
-        (55, "HOLD", "#D4A017"),
-        (82, "BUY", "#00C896"),
+        (22, "WEAK", "#FF4757"),
+        (55, "NEUTRAL", "#D4A017"),
+        (82, "STRONG", "#00C896"),
     ]
     labels_svg = ""
     for s, txt, c in label_items:
@@ -152,12 +156,43 @@ def render_score_gauge(score: float, signal: str):
     """, unsafe_allow_html=True)
 
 
+def _top_drivers(sub_scores: dict, n: int = 2) -> tuple[list, list]:
+    """The layers pulling the score up and down the most, for a one-line
+    explanation of *why* the score is what it is (an "explainable score"
+    instead of a bare label)."""
+    available = [(k, v) for k, v in sub_scores.items() if v is not None]
+    ranked = sorted(available, key=lambda kv: kv[1], reverse=True)
+    up = ranked[:n]
+    down = list(reversed(ranked[-n:])) if len(ranked) > n else []
+    return up, down
+
+
 def render_score_card(result: dict):
     score = result["prism_score"]
     signal = result["signal"]
     confidence = result["confidence"]
 
     render_score_gauge(score, signal)
+
+    st.caption(
+        "Quantitative research tool only -- not investment advice, and not a "
+        "recommendation to buy, sell, or hold any security. Nothing here "
+        "constitutes a regulated investment recommendation."
+    )
+
+    up, down = _top_drivers(result["sub_scores"])
+    if up and down:
+        up_str = " · ".join(f"{LAYER_INFO[k][0]} {LAYER_INFO[k][1]} ({v:.0f})" for k, v in up)
+        down_str = " · ".join(f"{LAYER_INFO[k][0]} {LAYER_INFO[k][1]} ({v:.0f})" for k, v in down)
+        st.markdown(
+            f"""
+            <div style="font-size:12px; color:{_TEXT_SECONDARY}; margin:4px 0 12px;">
+              <span style="color:{_GREEN};">&#9650; Driving up:</span> {up_str} &nbsp;&nbsp;
+              <span style="color:{_RED};">&#9660; Driving down:</span> {down_str}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     # Sub-scores -- weights MUST match v2.1 spec exactly
     rows_html = []
@@ -218,5 +253,5 @@ def render_score_card(result: dict):
     )
 
     # Mixed signal warning
-    if signal == "MIXED SIGNAL":
+    if signal == "MIXED":
         st.warning("Valuation models disagree — exercise additional due diligence before deciding.")

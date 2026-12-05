@@ -116,15 +116,20 @@ def compute_prism_score(ticker: str, year: int | None = None) -> dict:
         real_layers = {k for k in available if k not in STUBS}
         confidence = sum(WEIGHTS[k] for k in real_layers) * 100
 
+    # Deliberately not "BUY"/"SELL": a classification of the score itself,
+    # not a recommendation to trade -- see the disclaimer shown alongside
+    # every rendering of this value (frontend/ui_score.py, ui_ai_summary.py).
+    # PRISM is a quantitative research tool, not a licensed investment
+    # adviser, so its live output must never read as investment advice.
     mixed_flag = layer3_result.get("mixed_signal_flag", False)
     if mixed_flag:
-        signal = "MIXED SIGNAL"
+        signal = "MIXED"
     elif prism_score >= 65:
-        signal = "BUY"
+        signal = "STRONG"
     elif prism_score >= 45:
-        signal = "HOLD"
+        signal = "NEUTRAL"
     else:
-        signal = "SELL"
+        signal = "WEAK"
 
     return {
         "ticker": ticker,

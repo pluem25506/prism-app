@@ -20,6 +20,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from backend.data_fetcher import has_fundamentals_data
 from backend.prism_score import WEIGHTS
 from frontend.ui_theme import inject_sidebar_nav_style
 from utils.prism_score import LAYER_LABELS, run_backtest, run_portfolio_comparison
@@ -157,6 +158,16 @@ else:
     equity = result["equity_curve"]
     benchmark_curve = result["benchmark_curve"]
 
+    if not has_fundamentals_data(result["ticker"]):
+        st.warning(
+            f"**{result['ticker']} looks like an ETF or index fund** -- yfinance has no company "
+            "financials for it, so the fundamentals-based layers (Quality Screen, Value Creation, "
+            "Valuation, Leverage -- 60% of PRISM's weight) could not be computed and defaulted to "
+            "neutral. This backtest is effectively a price/momentum-only strategy, **not a fair test "
+            "of PRISM's full 9-layer model** -- and timing a strongly-trending index is a hard "
+            "benchmark to beat even for a complete model. For a representative test, run PRISM on "
+            "individual company stocks, or use **Portfolio Comparison** below."
+        )
     if len(scores_df) < 3:
         st.warning(f"Only {len(scores_df)} year(s) of price data available for {result['ticker']}. Results may be limited.")
     if scores_df["data_quality"].eq("minimal").mean() > 0.5:

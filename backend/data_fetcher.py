@@ -342,6 +342,17 @@ def fetch_fundamentals_annual(ticker: str) -> dict:
     return data
 
 
+def has_fundamentals_data(ticker: str) -> bool:
+    """ETFs and index funds (QQQ, SPY, THD, ...) have no company financials
+    -- yfinance's financials/balance_sheet/cashflow come back empty for them,
+    so fetch_fundamentals_annual() returns {} (confirmed by direct testing,
+    not just an edge case). Used to warn when a ticker can't support the
+    fundamentals-based layers (L1/L2/L3/L8 -- 60% of PRISM's weight), so a
+    backtest or live score on an ETF isn't mistaken for the full 9-layer
+    model."""
+    return len(fetch_fundamentals_annual(ticker)) > 0
+
+
 @functools.lru_cache(maxsize=4)
 def _fetch_fred_raw_series(fred_key: str):
     """The actual network call to FRED, cached by API key alone (not by

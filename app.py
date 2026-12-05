@@ -8,7 +8,7 @@ from frontend.ui_charts import render_contextual_intel, render_leverage_table, r
 from frontend.ui_ai_summary import render_ai_summary
 from frontend.ui_landing import show_landing_page
 from frontend.ui_compare import show_compare_tab
-from backend.data_fetcher import TickerNotFoundError, fetch_stock_data
+from backend.data_fetcher import TickerNotFoundError, fetch_stock_data, has_fundamentals_data
 from backend.prism_score import compute_prism_score
 
 st.set_page_config(
@@ -77,6 +77,14 @@ with tab_main:
             st.info("Enter a ticker in the sidebar and click **Analyze** to run the PRISM model.")
         else:
             render_company_profile(st.session_state.get("ticker", ticker), st.session_state.get("info"))
+
+            if not has_fundamentals_data(result["ticker"]):
+                st.warning(
+                    f"**{result['ticker']} looks like an ETF or index fund** -- it has no company "
+                    "financials, so the fundamentals-based layers (Quality Screen, Value Creation, "
+                    "Valuation, Leverage -- 60% of PRISM's weight) defaulted to neutral. This score "
+                    "reflects price/momentum signals only, not the full 9-layer model."
+                )
 
             left_col, right_col = st.columns([6, 4])
 

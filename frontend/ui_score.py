@@ -277,10 +277,35 @@ def render_score_card(result: dict):
             unsafe_allow_html=True,
         )
 
-    # Sub-scores -- weights MUST match v2.1 spec exactly. Each row is a real
-    # click-to-expand widget so a user can check the actual numbers (Altman
-    # Z, FCF Yield, P/E, ...) behind a layer's 0-100 sub-score, not just the
-    # score itself.
+    # Sub-scores -- weights MUST match v2.1 spec exactly. Each row looks
+    # exactly like the original static bar (no arrow icon, no extra label)
+    # but is itself clickable. Streamlit's button can't be sized via normal
+    # CSS here -- its wrapper collapses to the content's min-content size
+    # inside Streamlit's own internal flex layout no matter what width/height
+    # (even `!important`, even forced inline) is applied to it, confirmed by
+    # inspecting the live DOM -- so instead of fighting that, the (invisible)
+    # button is rendered in normal document flow right after the row, then
+    # pulled up over it with a negative top margin exactly equal to the
+    # row's own fixed height (every row uses identical padding/line-height,
+    # so this pixel figure is constant, not a guess per-row).
+    _ROW_H = 40
+    st.markdown(
+        f"""
+        <style>
+        div[class*="st-key-prism_layer_btn_"] {{
+            margin-top: -{_ROW_H}px !important;
+        }}
+        div[class*="st-key-prism_layer_btn_"] button {{
+            width: 100% !important; height: {_ROW_H}px !important;
+            opacity: 0 !important; margin: 0 !important; padding: 0 !important;
+            border: none !important; background: transparent !important;
+            cursor: pointer !important;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     layer_details = result.get("layer_details", {})
     for key, (layer, name, weight) in LAYER_INFO.items():
         sub = result["sub_scores"].get(key)
@@ -292,6 +317,10 @@ def render_score_card(result: dict):
             row_color = _MUTED
             score_label = "N/A"
             bar_width = 0.0
+
+        show_key = f"prism_layer_open_{key}"
+        if show_key not in st.session_state:
+            st.session_state[show_key] = False
 
         st.markdown(
             f"""
@@ -314,8 +343,15 @@ def render_score_card(result: dict):
             """,
             unsafe_allow_html=True,
         )
-        with st.expander(f"{layer} · {name} — view the numbers", expanded=False):
-            render_layer_detail(key, layer_details.get(layer))
+        # width="stretch": without it Streamlit shrinks the button (and its
+        # wrapper div) down to the content's own size -- here just a single
+        # space -- so the CSS override above has nothing wide to cover.
+        if st.button(" ", key=f"prism_layer_btn_{key}", width="stretch"):
+            st.session_state[show_key] = not st.session_state[show_key]
+
+        if st.session_state[show_key]:
+            with st.container(border=True):
+                render_layer_detail(key, layer_details.get(layer))
 
     # Confidence meter
     st.markdown(

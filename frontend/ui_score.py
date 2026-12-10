@@ -288,15 +288,29 @@ def render_score_card(result: dict):
     # pulled up over it with a negative top margin exactly equal to the
     # row's own fixed height (every row uses identical padding/line-height,
     # so this pixel figure is constant, not a guess per-row).
-    _ROW_H = 40
+    _ROW_H = 32
     st.markdown(
         f"""
         <style>
+        /* Tight row spacing: Streamlit puts its own ~1rem flex gap between
+           every element (markdown row, button, detail container), which on
+           top of each row's own padding made the list look far looser than
+           the original compact design -- collapsed here to just the row's
+           own small padding. Scoped to this block only (by key) so it
+           doesn't loosen/tighten spacing anywhere else on the page. */
+        div[class*="st-key-prism_layers_block"][data-testid="stVerticalBlock"],
+        div[class*="st-key-prism_layers_block"] div[data-testid="stVerticalBlock"] {{
+            gap: 0 !important; min-height: 0 !important;
+        }}
+        div[class*="st-key-prism_layers_block"] div[data-testid="stElementContainer"] {{
+            margin: 0 !important; min-height: 0 !important;
+        }}
         div[class*="st-key-prism_layer_btn_"] {{
-            margin-top: -{_ROW_H}px !important;
+            margin-top: -{_ROW_H}px !important; min-height: 0 !important;
         }}
         div[class*="st-key-prism_layer_btn_"] button {{
             width: 100% !important; height: {_ROW_H}px !important;
+            min-height: 0 !important; min-width: 0 !important;
             opacity: 0 !important; margin: 0 !important; padding: 0 !important;
             border: none !important; background: transparent !important;
             cursor: pointer !important;
@@ -307,51 +321,53 @@ def render_score_card(result: dict):
     )
 
     layer_details = result.get("layer_details", {})
-    for key, (layer, name, weight) in LAYER_INFO.items():
-        sub = result["sub_scores"].get(key)
-        if sub is not None:
-            row_color = _score_color(sub)
-            score_label = f"{sub:.0f}"
-            bar_width = max(0.0, min(100.0, sub))
-        else:
-            row_color = _MUTED
-            score_label = "N/A"
-            bar_width = 0.0
+    with st.container(key="prism_layers_block"):
+        for key, (layer, name, weight) in LAYER_INFO.items():
+            sub = result["sub_scores"].get(key)
+            if sub is not None:
+                row_color = _score_color(sub)
+                score_label = f"{sub:.0f}"
+                bar_width = max(0.0, min(100.0, sub))
+            else:
+                row_color = _MUTED
+                score_label = "N/A"
+                bar_width = 0.0
 
-        show_key = f"prism_layer_open_{key}"
-        if show_key not in st.session_state:
-            st.session_state[show_key] = False
+            show_key = f"prism_layer_open_{key}"
+            if show_key not in st.session_state:
+                st.session_state[show_key] = False
 
-        st.markdown(
-            f"""
-            <div style="display:flex; align-items:center;
-                        padding:8px 0;">
-              <span style="color:{_TEXT_SECONDARY}; width:30px; font-size:12px">{layer}</span>
-              <span style="color:#FFFFFF; flex:1; font-size:13px">{name}</span>
-              <div style="width:100px; background:{_BG};
-                          border-radius:4px; height:6px; margin-right:12px;">
-                <div style="width:{bar_width:.0f}%; background:{row_color};
-                            height:6px; border-radius:4px;"></div>
-              </div>
-              <span style="color:{row_color}; width:35px;
-                           text-align:right; font-size:14px; font-weight:600">
-                {score_label}
-              </span>
-              <span style="color:{_TEXT_SECONDARY}; width:40px;
-                           text-align:right; font-size:12px">{weight*100:.0f}%</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        # width="stretch": without it Streamlit shrinks the button (and its
-        # wrapper div) down to the content's own size -- here just a single
-        # space -- so the CSS override above has nothing wide to cover.
-        if st.button(" ", key=f"prism_layer_btn_{key}", width="stretch"):
-            st.session_state[show_key] = not st.session_state[show_key]
+            st.markdown(
+                f"""
+                <div style="display:flex; align-items:center;
+                            padding:4px 0;">
+                  <span style="color:{_TEXT_SECONDARY}; width:30px; font-size:12px">{layer}</span>
+                  <span style="color:#FFFFFF; flex:1; font-size:13px">{name}</span>
+                  <div style="width:100px; background:{_BG};
+                              border-radius:4px; height:6px; margin-right:12px;">
+                    <div style="width:{bar_width:.0f}%; background:{row_color};
+                                height:6px; border-radius:4px;"></div>
+                  </div>
+                  <span style="color:{row_color}; width:35px;
+                               text-align:right; font-size:14px; font-weight:600">
+                    {score_label}
+                  </span>
+                  <span style="color:{_TEXT_SECONDARY}; width:40px;
+                               text-align:right; font-size:12px">{weight*100:.0f}%</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            # width="stretch": without it Streamlit shrinks the button (and
+            # its wrapper div) down to the content's own size -- here just a
+            # single space -- so the CSS override above has nothing wide to
+            # cover.
+            if st.button(" ", key=f"prism_layer_btn_{key}", width="stretch"):
+                st.session_state[show_key] = not st.session_state[show_key]
 
-        if st.session_state[show_key]:
-            with st.container(border=True):
-                render_layer_detail(key, layer_details.get(layer))
+            if st.session_state[show_key]:
+                with st.container(border=True):
+                    render_layer_detail(key, layer_details.get(layer))
 
     # Confidence meter
     st.markdown(

@@ -167,6 +167,89 @@ def _top_drivers(sub_scores: dict, n: int = 2) -> tuple[list, list]:
     return up, down
 
 
+def _fmt(v, pct: bool = False, decimals: int = 2, suffix: str = "") -> str:
+    if v is None:
+        return "N/A"
+    if pct:
+        return f"{v*100:.{decimals}f}%"
+    return f"{v:.{decimals}f}{suffix}"
+
+
+def render_layer_detail(key: str, d: dict):
+    """The raw numbers behind a layer's score (e.g. the actual Altman Z or
+    FCF Yield value, not just the 0-100 sub-score) -- shown inside each
+    layer's expander so a user who wants to check the math can."""
+    if not d:
+        st.caption("No data available for this layer.")
+        return
+    if d.get("error"):
+        st.caption(f"This layer failed to compute: {d['error']}")
+        return
+
+    if key == "S1":
+        rows = [
+            ("Altman Z''-Score", _fmt(d.get("altman_z"))),
+            ("Piotroski F-Score", f"{d['piotroski_f']}/9" if d.get("piotroski_f") is not None else "N/A"),
+            ("Beneish M-Score", _fmt(d.get("beneish_m"))),
+            ("DPS Growth (sub-score)", _fmt(d.get("dps_growth_score"), decimals=0)),
+        ]
+    elif key == "S2":
+        rows = [
+            ("ROIC", _fmt(d.get("roic"), pct=True)),
+            ("WACC", _fmt(d.get("wacc"), pct=True)),
+            ("ROIC − WACC Spread", _fmt(d.get("spread"), pct=True)),
+            ("FCF Yield", _fmt(d.get("fcf_yield"), pct=True)),
+            ("ROCE", _fmt(d.get("roce"), pct=True)),
+            ("Gross Margin", _fmt(d.get("gross_margin"), pct=True)),
+            ("Revenue CAGR/YoY", _fmt(d.get("revenue_cagr"), pct=True)),
+            ("Receivables Days", _fmt(d.get("receivables_days"), decimals=1, suffix=" days")),
+        ]
+    elif key == "S3":
+        votes = d.get("votes", {})
+        det = d.get("details", {})
+        rows = [
+            (f"P/E ({votes.get('PE', '—')})", _fmt(det.get("PE", {}).get("pe"))),
+            (f"EV/EBITDA ({votes.get('EV_EBITDA', '—')})", _fmt(det.get("EV_EBITDA", {}).get("ev_ebitda"))),
+            (f"P/FCF ({votes.get('P_FCF', '—')})", _fmt(det.get("P_FCF", {}).get("p_fcf"))),
+            (f"PEG ({votes.get('PEG', '—')})", _fmt(det.get("PEG", {}).get("peg"))),
+            (f"Reverse DCF implied growth ({votes.get('Reverse_DCF', '—')})",
+             _fmt(det.get("Reverse_DCF", {}).get("implied_g"), pct=True)),
+            ("Reverse DCF vs. historical growth", _fmt(det.get("Reverse_DCF", {}).get("historical_g"), pct=True)),
+            (f"Graham Number ({votes.get('Graham', '—')})", _fmt(det.get("Graham", {}).get("graham"))),
+            (f"DDM intrinsic value ({votes.get('DDM', '—')})", _fmt(det.get("DDM", {}).get("intrinsic"))),
+            (f"P/B ({votes.get('P_BV', '—')})", _fmt(det.get("P_BV", {}).get("pb"))),
+            (f"P/S ({votes.get('P_S', '—')})", _fmt(det.get("P_S", {}).get("ps"))),
+        ]
+    elif key == "S4":
+        rows = [
+            ("Sharpe Ratio", _fmt(d.get("sharpe"))),
+            ("Beta", _fmt(d.get("beta"))),
+            ("Historical VaR 95%", _fmt(d.get("VaR_95"), pct=True)),
+            ("Historical VaR 99%", _fmt(d.get("VaR_99"), pct=True)),
+            ("CVaR 95%", _fmt(d.get("CVaR_95"), pct=True)),
+            ("GARCH(1,1) Volatility (annualized)", _fmt(d.get("garch_vol_annualized"), pct=True)),
+        ]
+    elif key == "S5":
+        rows = [
+            ("Current Price", _fmt(d.get("current_price"))),
+            ("P10 (1yr simulated)", _fmt(d.get("P10"))),
+            ("P50 / Median (1yr simulated)", _fmt(d.get("P50"))),
+            ("P90 (1yr simulated)", _fmt(d.get("P90"))),
+            ("Probability of Loss", _fmt(d.get("prob_loss"), pct=True)),
+            ("Median Upside", _fmt(d.get("upside_P50"), pct=True)),
+        ]
+    else:
+        # L6/L7/L8/L9 already return a human-readable "details" list.
+        for line in (d.get("details") or []):
+            st.markdown(f"- {line}")
+        if not d.get("details"):
+            st.caption("No details available for this layer.")
+        return
+
+    for label, value in rows:
+        st.markdown(f"**{label}:** {value}")
+
+
 def render_score_card(result: dict):
     score = result["prism_score"]
     signal = result["signal"]
@@ -194,8 +277,11 @@ def render_score_card(result: dict):
             unsafe_allow_html=True,
         )
 
-    # Sub-scores -- weights MUST match v2.1 spec exactly
-    rows_html = []
+    # Sub-scores -- weights MUST match v2.1 spec exactly. Each row is a real
+    # click-to-expand widget so a user can check the actual numbers (Altman
+    # Z, FCF Yield, P/E, ...) behind a layer's 0-100 sub-score, not just the
+    # score itself.
+    layer_details = result.get("layer_details", {})
     for key, (layer, name, weight) in LAYER_INFO.items():
         sub = result["sub_scores"].get(key)
         if sub is not None:
@@ -207,10 +293,10 @@ def render_score_card(result: dict):
             score_label = "N/A"
             bar_width = 0.0
 
-        rows_html.append(
+        st.markdown(
             f"""
             <div style="display:flex; align-items:center;
-                        padding:8px 0; border-bottom:1px solid {_BORDER};">
+                        padding:8px 0;">
               <span style="color:{_TEXT_SECONDARY}; width:30px; font-size:12px">{layer}</span>
               <span style="color:#FFFFFF; flex:1; font-size:13px">{name}</span>
               <div style="width:100px; background:{_BG};
@@ -225,9 +311,11 @@ def render_score_card(result: dict):
               <span style="color:{_TEXT_SECONDARY}; width:40px;
                            text-align:right; font-size:12px">{weight*100:.0f}%</span>
             </div>
-            """
+            """,
+            unsafe_allow_html=True,
         )
-    st.markdown("".join(rows_html), unsafe_allow_html=True)
+        with st.expander(f"{layer} · {name} — view the numbers", expanded=False):
+            render_layer_detail(key, layer_details.get(layer))
 
     # Confidence meter
     st.markdown(
